@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#102a43">
+  <title>TripMate · AI-планировщик поездок</title>
+  <link rel="stylesheet" href="/tripmate/tripmate.css">
+  <script src="/tripmate/tripmate.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="hero">
+      <div class="eyebrow">AI Advent · День 31</div>
+      <h1>TripMate</h1>
+      <p>Спланируйте поездку, задайте вопрос и получите маршрут с объяснением от AI-помощника.</p>
+      <span class="status" id="health">Проверяем API…</span>
+    </header>
+
+    <section class="card" id="setup-card">
+      <div class="card-heading"><div><div class="eyebrow">Новая поездка</div><h2>Соберём первый маршрут</h2></div><span class="step">01</span></div>
+      <form id="trip-form">
+        <div class="grid two">
+          <label>Куда<input name="destination" value="Прага" required></label>
+          <label>Путешественников<input name="travelers" type="number" min="1" max="12" value="2" required></label>
+          <label>Дата начала<input name="startDate" type="date" value="2027-05-14" required></label>
+          <label>Дата окончания<input name="endDate" type="date" value="2027-05-17" required></label>
+          <label>Бюджет на поездку<input name="budget" type="number" min="0" step="50" value="600" required></label>
+          <label>Интересы<input name="interests" value="архитектура, музеи, прогулки" placeholder="архитектура, музеи"></label>
+        </div>
+        <button class="button primary" type="submit">Создать маршрут</button>
+        <p class="notice" id="setup-notice" role="status"></p>
+      </form>
+    </section>
+
+    <section class="workspace" id="workspace" hidden>
+      <div class="card itinerary-card">
+        <div class="card-heading"><div><div class="eyebrow">Ваш план</div><h2 id="trip-title">Поездка</h2></div><span class="status success">Создано</span></div>
+        <div class="trip-meta" id="trip-meta"></div>
+        <div id="itinerary"></div>
+      </div>
+      <div class="card assistant-card">
+        <div class="card-heading"><div><div class="eyebrow">AI-помощник</div><h2>Спросите о поездке</h2></div><span class="step">02</span></div>
+        <div class="suggestions">
+          <button type="button" data-prompt="Что делать, если начнётся дождь?">Если начнётся дождь</button>
+          <button type="button" data-prompt="Как уложиться в бюджет?">Проверить бюджет</button>
+          <button type="button" data-prompt="Что стоит добавить для любителей архитектуры?">Добавить архитектуру</button>
+        </div>
+        <div class="conversation" id="conversation"><div class="bubble assistant">Маршрут готов. Я могу подсказать, что добавить, заменить или изменить.</div></div>
+        <form class="chat-form" id="chat-form">
+          <textarea id="message" rows="3" placeholder="Например: что делать, если начнётся дождь?" required></textarea>
+          <button class="button primary" type="submit">Спросить TripMate</button>
+        </form>
+        <div class="sources" id="sources" hidden><h3>Использованные источники</h3><div id="source-list"></div></div>
+        <p class="notice" id="chat-notice" role="status"></p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
+

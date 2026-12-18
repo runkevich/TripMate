@@ -1,0 +1,56 @@
+export type TripMateActivity = {
+  id: string;
+  name: string;
+  category: string;
+  description: string;
+  durationMinutes: number;
+  estimatedCost: number;
+};
+
+export type TripMateDay = {
+  day: number;
+  title: string;
+  activities: TripMateActivity[];
+};
+
+export type TripMateTrip = {
+  id: string;
+  destination: string;
+  startDate: string;
+  endDate: string;
+  travelers: number;
+  budget: number;
+  currency: string;
+  interests: string[];
+  itinerary: TripMateDay[];
+  createdAt: string;
+};
+
+export type TripMateSource = {
+  title: string;
+  type: string;
+  excerpt: string;
+};
+
+export type CreateTripRequest = {
+  destination: string;
+  startDate: string;
+  endDate: string;
+  travelers: number;
+  budget: number;
+  interests: string[];
+};
+
+export type ChatRequest = { message: string };
+
+export type ChatResponse = {
+  requestId: string;
+  answer: string;
+  trip: TripMateTrip;
+  sources: TripMateSource[];
+  model: string;
+  usedFallback: boolean;
+};
+
+export type HealthResponse = { service: string; status: string; version: string };
+

@@ -1,0 +1,4 @@
+{$TRIPMATE_DOMAIN:localhost} {
+    reverse_proxy tripmate:8080
+}
+

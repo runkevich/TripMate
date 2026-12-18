@@ -1,0 +1,53 @@
+const state = { trip: null };
+const $ = (selector) => document.querySelector(selector);
+
+function showNotice(selector, text) { $(selector).textContent = text || ''; }
+
+function renderTrip(trip) {
+  $('#trip-title').textContent = `${trip.destination} · ${trip.startDate} — ${trip.endDate}`;
+  $('#trip-meta').innerHTML = [
+    `${trip.travelers} путешественника`, `${trip.budget} ${trip.currency}`, trip.interests.join(' · ') || 'интересы не указаны',
+  ].map((value) => `<span>${escapeHtml(value)}</span>`).join('');
+  $('#itinerary').innerHTML = trip.itinerary.map((day) => `
+    <section class="day"><h3>День ${day.day} · ${escapeHtml(day.title)}</h3>
+      ${day.activities.map((activity) => `<article class="activity"><span class="activity-dot"></span><div><strong>${escapeHtml(activity.name)}</strong><small>${escapeHtml(activity.description)} · ${activity.durationMinutes} мин · ${activity.estimatedCost} ${trip.currency}</small></div></article>`).join('')}
+    </section>`).join('');
+}
+
+function addBubble(role, text) {
+  const node = document.createElement('div'); node.className = `bubble ${role}`; node.textContent = text; $('#conversation').append(node); node.scrollIntoView({ block: 'nearest' });
+}
+
+function renderSources(sources) {
+  if (!sources?.length) { $('#sources').hidden = true; return; }
+  $('#sources').hidden = false;
+  $('#source-list').innerHTML = sources.map((source) => `<div class="source"><strong>${escapeHtml(source.title)}</strong>${escapeHtml(source.excerpt)}</div>`).join('');
+}
+
+function escapeHtml(value) { return String(value ?? '').replace(/[&<>'"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[char])); }
+
+async function request(path, options = {}) {
+  const response = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...options });
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+  return body;
+}
+
+$('#trip-form').addEventListener('submit', async (event) => {
+  event.preventDefault(); const form = new FormData(event.currentTarget); const button = event.currentTarget.querySelector('button'); button.disabled = true; showNotice('#setup-notice', 'Создаю маршрут…');
+  try {
+    state.trip = await request('/api/tripmate/trips', { method: 'POST', body: JSON.stringify({ destination: form.get('destination'), startDate: form.get('startDate'), endDate: form.get('endDate'), travelers: Number(form.get('travelers')), budget: Number(form.get('budget')), interests: String(form.get('interests')).split(',').map((item) => item.trim()).filter(Boolean) }) });
+    renderTrip(state.trip); $('#workspace').hidden = false; $('#setup-card').hidden = true; showNotice('#setup-notice', '');
+  } catch (error) { showNotice('#setup-notice', `Не удалось создать поездку: ${error.message}`); } finally { button.disabled = false; }
+});
+
+$('#chat-form').addEventListener('submit', async (event) => {
+  event.preventDefault(); if (!state.trip) return; const input = $('#message'); const message = input.value.trim(); if (!message) return; const button = event.currentTarget.querySelector('button'); addBubble('user', message); input.value = ''; button.disabled = true; showNotice('#chat-notice', 'TripMate ищет подходящий контекст…');
+  try { const response = await request(`/api/tripmate/trips/${encodeURIComponent(state.trip.id)}/chat`, { method: 'POST', body: JSON.stringify({ message }) }); addBubble('assistant', response.answer); renderSources(response.sources); showNotice('#chat-notice', response.usedFallback ? 'Ответ получен в offline fallback: ключ модели не нужен для локального демо.' : `Ответ модели: ${response.model}`); }
+  catch (error) { addBubble('assistant', `Не удалось обработать запрос: ${error.message}`); showNotice('#chat-notice', ''); } finally { button.disabled = false; }
+});
+
+document.querySelectorAll('[data-prompt]').forEach((button) => button.addEventListener('click', () => { $('#message').value = button.dataset.prompt; $('#message').focus(); }));
+
+request('/api/tripmate/health').then((health) => { $('#health').textContent = `API online · ${health.version}`; }).catch(() => { $('#health').textContent = 'API недоступен'; });
+

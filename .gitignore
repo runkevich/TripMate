@@ -1,0 +1,13 @@
+.gradle/
+.kotlin/
+build/
+.idea/
+*.iml
+.DS_Store
+results/
+.env
+data/
+node_modules/
+dist/
+.expo/
+.gradle/

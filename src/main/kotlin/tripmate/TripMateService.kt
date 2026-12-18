@@ -1,0 +1,73 @@
+package tripmate
+
+import java.time.Instant
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+class TripMateService(
+    private val catalog: TripMateCatalog = TripMateCatalog(),
+    private val completion: TripMateOpenAiCompletionClient = TripMateOpenAiCompletionClient(System.getenv("TRIPMATE_MODEL")?.takeIf(String::isNotBlank) ?: "gpt-4.1"),
+) {
+    private val trips = ConcurrentHashMap<String, TripMateTrip>()
+    private val offline = System.getenv("TRIPMATE_OFFLINE") == "true"
+
+    fun createTrip(destination: String, startDate: String, endDate: String, travelers: Int, budget: Double, interests: List<String>): TripMateTrip {
+        require(destination.isNotBlank()) { "Укажите направление поездки." }
+        require(startDate.isNotBlank() && endDate.isNotBlank()) { "Укажите даты поездки." }
+        require(travelers in 1..12) { "Количество путешественников должно быть от 1 до 12." }
+        require(budget >= 0.0) { "Бюджет не может быть отрицательным." }
+        val trip = TripMateTrip(
+            id = UUID.randomUUID().toString(), destination = destination.trim(), startDate = startDate.trim(), endDate = endDate.trim(),
+            travelers = travelers, budget = budget, currency = "EUR", interests = interests.map(String::trim).filter(String::isNotBlank).distinct().take(8),
+            itinerary = buildItinerary(destination.trim(), interests), createdAt = Instant.now().toString(),
+        )
+        trips[trip.id] = trip
+        return trip
+    }
+
+    fun getTrip(id: String): TripMateTrip? = trips[id]
+
+    suspend fun chat(tripId: String, message: String): TripMateChatResponse {
+        require(message.isNotBlank() && message.length <= 4_000) { "Введите сообщение длиной до 4000 символов." }
+        val trip = trips[tripId] ?: error("Поездка не найдена.")
+        val places = catalog.search(trip.destination, "$message ${trip.interests.joinToString(" ")}")
+        val sources = catalog.relevantGuides(message)
+        val context = buildString {
+            append("Поездка: ${trip.destination}, ${trip.startDate} — ${trip.endDate}, ${trip.travelers} чел., бюджет ${trip.budget} ${trip.currency}.\n")
+            append("Интересы: ${trip.interests.joinToString(", ").ifBlank { "не указаны" }}\n")
+            append("Текущий маршрут:\n")
+            trip.itinerary.forEach { day -> append("День ${day.day}: ${day.activities.joinToString { it.name }}\n") }
+            append("\nНайденные места:\n")
+            places.forEach { append("- ${it.name}: ${it.description} Стоимость: ${it.estimatedCost} ${trip.currency}.\n") }
+            append("\nЗнания путеводителя:\n")
+            sources.forEach { append("- ${it.title}: ${it.excerpt}\n") }
+        }
+        val instructions = "Отвечай по-русски как помощник по путешествиям TripMate. Используй только переданный контекст, не выдумывай места и цены. Если данных не хватает, задай один уточняющий вопрос. Дай практичный ответ до 180 слов."
+        val modelResult = if (offline) {
+            Result.failure(IllegalStateException("TRIPMATE_OFFLINE=true"))
+        } else {
+            runCatching { completion.complete(instructions, "Контекст:\n$context\n\nЗапрос пользователя: $message") }
+        }
+        val answer = modelResult.getOrElse { fallbackAnswer(message, trip, places, sources) }
+        return TripMateChatResponse(UUID.randomUUID().toString(), answer, trip, sources, if (modelResult.isSuccess) "openai" else "offline-fallback", modelResult.isFailure)
+    }
+
+    private fun buildItinerary(destination: String, interests: List<String>): List<TripMateDay> {
+        val places = catalog.search(destination, interests.joinToString(" ").ifBlank { "архитектура история" }, limit = 6)
+        val selected = if (places.isEmpty()) catalog.allPlaces(destination).take(6) else places
+        return selected.chunked(2).take(3).mapIndexed { index, items -> TripMateDay(index + 1, when (index) { 0 -> "Знакомство с городом"; 1 -> "Главные впечатления"; else -> "Спокойный финал" }, items.map { it.toActivity() }) }
+    }
+
+    private fun fallbackAnswer(message: String, trip: TripMateTrip, places: List<TripMatePlace>, sources: List<TripMateSource>): String {
+        val lower = message.lowercase()
+        return when {
+            lower.contains("бюджет") -> "В текущем маршруте ${trip.itinerary.sumOf { day -> day.activities.sumOf { it.estimatedCost } }} ${trip.currency} ориентировочно уйдёт на места и еду. Оставьте запас на транспорт и непредвиденные расходы."
+            lower.contains("дожд") -> "Для дождливого дня замените длинную прогулку на ${places.firstOrNull { it.category == "музей" }?.name ?: "музей"}, а рядом оставьте короткую остановку в помещении. ${sources.firstOrNull()?.excerpt.orEmpty()}"
+            places.isNotEmpty() -> "Для вашей поездки подойдут: ${places.take(3).joinToString { it.name }}. ${places.first().description}"
+            else -> "Я пока не нашёл подходящих мест в каталоге для этого запроса. Уточните город, интерес или желаемый бюджет."
+        }
+    }
+
+    private fun TripMatePlace.toActivity() = TripMateActivity(id, name, category, description, durationMinutes, estimatedCost)
+}
+
