@@ -8,6 +8,8 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -24,6 +26,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 private suspend fun requestOpenAi(body: JsonObject): JsonObject {
     val apiKey = System.getenv("OPENAI_API_KEY")?.takeIf(String::isNotBlank)
@@ -52,27 +55,57 @@ class TripMateAgent(
     private val service: TripMateService = TripMateService(),
     private val request: suspend (JsonObject) -> JsonObject = ::requestOpenAi,
     private val metrics: TripMateMetricsStore = TripMateMetricsStore(),
+    private val reliability: TripMateReliability = TripMateReliability(metrics),
 ) {
     private val model = System.getenv("TRIPMATE_AGENT_MODEL")?.takeIf(String::isNotBlank) ?: "gpt-4.1"
     private val offline = System.getenv("TRIPMATE_AGENT_OFFLINE") == "true"
     private val pending = ConcurrentHashMap<String, PendingExecution>()
+    private val retryCounts = ConcurrentHashMap<String, Int>()
+    private val modelTimeoutMs = System.getenv("TRIPMATE_MODEL_TIMEOUT_MS")?.toLongOrNull()?.coerceAtLeast(500) ?: 30_000
+    private val maxRetries = System.getenv("TRIPMATE_MODEL_RETRIES")?.toIntOrNull()?.coerceIn(0, 3) ?: 1
+    private val injectModelFailure = System.getenv("TRIPMATE_INJECT_MODEL_FAILURE") == "true"
+    private val failureInjected = AtomicBoolean(false)
 
-    suspend fun respond(tripId: String, message: String): TripMateAssistantResponse {
+    suspend fun respond(tripId: String, message: String, userKey: String = tripId): TripMateAssistantResponse {
+        require(message.isNotBlank() && message.length <= 4_000) { "Введите сообщение длиной до 4000 символов." }
+        val trip = service.getTrip(tripId) ?: error("Поездка не найдена.")
+        val admission = reliability.acquire(userKey)
+        if (!admission.allowed) {
+            val requestId = UUID.randomUUID().toString()
+            metrics.recordRequest(requestId, tripId, 0, "limited", error = admission.reason)
+            return TripMateAssistantResponse(requestId, admission.reason.orEmpty(), trip, emptyList(), null, service.sourcesFor(message), "reliability-guard", true)
+        }
+        try {
+            val cached = reliability.getCached(reliability.key(tripId, message))
+            if (cached != null) {
+                val requestId = UUID.randomUUID().toString()
+                metrics.recordRequest(requestId, tripId, 0, "success", cacheHit = true)
+                return cached.copy(requestId = requestId, model = "cache")
+            }
+            val response = respondUnprotected(tripId, message)
+            reliability.putCached(reliability.key(tripId, message), response)
+            return response
+        } finally {
+            reliability.release()
+        }
+    }
+
+    private suspend fun respondUnprotected(tripId: String, message: String): TripMateAssistantResponse {
         require(message.isNotBlank() && message.length <= 4_000) { "Введите сообщение длиной до 4000 символов." }
         val trip = service.getTrip(tripId) ?: error("Поездка не найдена.")
         val requestId = UUID.randomUUID().toString()
         val startedAt = System.nanoTime()
         if (offline) {
-            metrics.recordRequest(requestId, tripId, elapsedMs(startedAt), "fallback")
+            metrics.recordRequest(requestId, tripId, elapsedMs(startedAt), "fallback", retries = retryCounts.remove(requestId) ?: 0)
             return fallback(requestId, tripId, message, trip).copy(requestId = requestId)
         }
         return try {
             val response = callModel(requestId, tripId, "initial", initialRequest(trip, message))
             val result = continueWithTools(requestId, tripId, response, mutableListOf(), service.sourcesFor(message))
-            metrics.recordRequest(requestId, tripId, elapsedMs(startedAt), "success")
+            metrics.recordRequest(requestId, tripId, elapsedMs(startedAt), "success", retries = retryCounts.remove(requestId) ?: 0)
             result.copy(requestId = requestId)
         } catch (failure: Exception) {
-            metrics.recordRequest(requestId, tripId, elapsedMs(startedAt), "fallback", error = failure.message)
+            metrics.recordRequest(requestId, tripId, elapsedMs(startedAt), "fallback", retries = retryCounts.remove(requestId) ?: 0, error = failure.message)
             fallback(requestId, tripId, message, trip).copy(requestId = requestId)
         }
     }
@@ -85,16 +118,16 @@ class TripMateAgent(
         val calls = waiting.calls.toMutableList().apply { add(execution.call) }
         val trip = service.getTrip(waiting.tripId) ?: error("Поездка не найдена.")
         if (waiting.responseId == null) {
-            metrics.recordRequest(requestId, waiting.tripId, elapsedMs(startedAt), "success")
+            metrics.recordRequest(requestId, waiting.tripId, elapsedMs(startedAt), "success", retries = retryCounts.remove(requestId) ?: 0)
             return TripMateAssistantResponse(requestId, execution.call.result, trip, calls, null, service.sourcesFor(execution.call.result), "offline-fallback", true)
         }
         return runCatching {
             val response = callModel(requestId, waiting.tripId, "after_confirmation", continueRequest(waiting.responseId, waiting.outputsBeforeConfirmation + execution.output))
             val result = continueWithTools(requestId, waiting.tripId, response, calls, service.sourcesFor(execution.call.result))
-            metrics.recordRequest(requestId, waiting.tripId, elapsedMs(startedAt), "success")
+            metrics.recordRequest(requestId, waiting.tripId, elapsedMs(startedAt), "success", retries = retryCounts.remove(requestId) ?: 0)
             result.copy(requestId = requestId)
         }.getOrElse {
-            metrics.recordRequest(requestId, waiting.tripId, elapsedMs(startedAt), "error", error = it.message)
+            metrics.recordRequest(requestId, waiting.tripId, elapsedMs(startedAt), "error", retries = retryCounts.remove(requestId) ?: 0, error = it.message)
             TripMateAssistantResponse(
                 requestId, "Изменение выполнено, но итоговый ответ модели недоступен: ${it.message ?: "неизвестная ошибка"}", service.getTrip(waiting.tripId)!!, calls, null, emptyList(), model, false,
             )
@@ -247,17 +280,25 @@ class TripMateAgent(
         .ifBlank { "Модель не вернула текстовый ответ." }
 
     private suspend fun callModel(requestId: String, tripId: String, phase: String, body: JsonObject): JsonObject {
-        val startedAt = System.nanoTime()
-        return try {
-            val response = request(body)
-            val usage = response["usage"]?.jsonObject
-            val inputTokens = usage?.intValue("input_tokens") ?: usage?.intValue("prompt_tokens") ?: 0
-            val outputTokens = usage?.intValue("output_tokens") ?: usage?.intValue("completion_tokens") ?: 0
-            metrics.recordModelCall(requestId, tripId, model, phase, elapsedMs(startedAt), inputTokens, outputTokens, "success")
-            response
-        } catch (failure: Exception) {
-            metrics.recordModelCall(requestId, tripId, model, phase, elapsedMs(startedAt), 0, 0, "error", failure.message)
-            throw failure
+        var retries = 0
+        while (true) {
+            val startedAt = System.nanoTime()
+            try {
+                if (injectModelFailure && failureInjected.compareAndSet(false, true)) error("Тестовый отказ модели")
+                val response = withTimeout(modelTimeoutMs) { request(body) }
+                val usage = response["usage"]?.jsonObject
+                val inputTokens = usage?.intValue("input_tokens") ?: usage?.intValue("prompt_tokens") ?: 0
+                val outputTokens = usage?.intValue("output_tokens") ?: usage?.intValue("completion_tokens") ?: 0
+                metrics.recordModelCall(requestId, tripId, model, phase, elapsedMs(startedAt), inputTokens, outputTokens, "success")
+                retryCounts[requestId] = retries
+                return response
+            } catch (failure: Exception) {
+                metrics.recordModelCall(requestId, tripId, model, phase, elapsedMs(startedAt), 0, 0, "error", failure.message)
+                if (retries >= maxRetries) throw failure
+                retries += 1
+                retryCounts[requestId] = retries
+                delay(250L * retries)
+            }
         }
     }
 

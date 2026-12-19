@@ -71,6 +71,20 @@ docker compose up -d --build
 
 Grafana получает dashboard `TripMate AI Overview`. Для расписания отчётов в Telegram задайте `TELEGRAM_BOT_TOKEN`, `TRIPMATE_REPORT_CHAT_ID` и `TRIPMATE_REPORT_INTERVAL_MINUTES` в `deploy/.env`.
 
+### Надёжность и стоимость · День 34
+
+TripMate применяет TTL-кэш повторных запросов, дневной лимит на пользователя, дневной бюджет, ограниченную очередь, таймаут модели, повторную попытку и fallback-ответ при отказе модели. Параметры находятся в `deploy/.env.example`; для тестового отказа используется `TRIPMATE_INJECT_MODEL_FAILURE=true`.
+
+Нагрузочный прогон выполняет параллельные одинаковые запросы и сравнивает сводку до/после:
+
+```bash
+TRIPMATE_AGENT_OFFLINE=true HOST=127.0.0.1 PORT=8080 ./gradlew run
+TRIPMATE_BASE_URL=http://127.0.0.1:8080 DAY34_REQUESTS=24 DAY34_WORKERS=8 \
+  python3 scripts/day34_load_test.py
+```
+
+В результате видны `cacheHitsAdded`, `limitedAdded`, средняя и p95 latency, а также метрики до/после. При исчерпании лимита пользователь получает объяснение причины, а не пустой ответ.
+
 ## Структура
 
 - `src/main/kotlin/tripmate` — Ktor API, каталог, маршрут и AI-помощник

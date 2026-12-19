@@ -8,7 +8,9 @@
     { "id": 3, "title": "p95 latency", "type": "stat", "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 }, "targets": [{ "expr": "tripmate_assistant_request_latency_ms_p95", "refId": "A" }], "fieldConfig": { "defaults": { "unit": "ms" } } },
     { "id": 4, "title": "Estimated model cost", "type": "stat", "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 }, "targets": [{ "expr": "tripmate_model_cost_usd_total", "refId": "A" }], "fieldConfig": { "defaults": { "unit": "currencyUSD" } } },
     { "id": 5, "title": "Tokens", "type": "timeseries", "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 }, "targets": [{ "expr": "tripmate_model_input_tokens_total", "legendFormat": "input", "refId": "A" }, { "expr": "tripmate_model_output_tokens_total", "legendFormat": "output", "refId": "B" }] },
-    { "id": 6, "title": "Tool calls", "type": "timeseries", "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 }, "targets": [{ "expr": "tripmate_tool_calls_total", "legendFormat": "{{tool}}", "refId": "A" }] }
+    { "id": 6, "title": "Tool calls", "type": "timeseries", "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 }, "targets": [{ "expr": "tripmate_tool_calls_total", "legendFormat": "{{tool}}", "refId": "A" }] },
+    { "id": 7, "title": "Cache hit rate", "type": "stat", "gridPos": { "h": 4, "w": 6, "x": 0, "y": 12 }, "targets": [{ "expr": "100 * tripmate_cache_hit_rate", "refId": "A" }], "fieldConfig": { "defaults": { "unit": "percent" } } },
+    { "id": 8, "title": "Limited requests", "type": "stat", "gridPos": { "h": 4, "w": 6, "x": 6, "y": 12 }, "targets": [{ "expr": "tripmate_assistant_requests_limited_total", "refId": "A" }] }
   ],
   "schemaVersion": 39,
   "tags": ["tripmate", "ai"],

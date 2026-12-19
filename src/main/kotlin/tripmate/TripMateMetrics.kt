@@ -38,6 +38,7 @@ data class TripMateRequestMetric(
     val latencyMs: Long,
     val status: String,
     val retries: Int,
+    val cacheHit: Boolean,
     val error: String?,
 )
 
@@ -47,6 +48,9 @@ data class TripMateMetricsSummary(
     val requestCount: Int,
     val successfulRequests: Int,
     val fallbackRequests: Int,
+    val limitedRequests: Int,
+    val cacheHits: Int,
+    val cacheHitRate: Double,
     val errorCount: Int,
     val errorRate: Double,
     val averageRequestLatencyMs: Long,
@@ -80,8 +84,8 @@ class TripMateMetricsStore(
         toolMetrics += TripMateToolMetric(Instant.now(), requestId, tripId, tool, latencyMs, status, error?.take(500))
     }
 
-    fun recordRequest(requestId: String, tripId: String, latencyMs: Long, status: String, retries: Int = 0, error: String? = null) {
-        requestMetrics += TripMateRequestMetric(Instant.now(), requestId, tripId, latencyMs, status, retries, error?.take(500))
+    fun recordRequest(requestId: String, tripId: String, latencyMs: Long, status: String, retries: Int = 0, cacheHit: Boolean = false, error: String? = null) {
+        requestMetrics += TripMateRequestMetric(Instant.now(), requestId, tripId, latencyMs, status, retries, cacheHit, error?.take(500))
     }
 
     fun summary(hours: Long = 24, now: Instant = Instant.now()): TripMateMetricsSummary {
@@ -92,8 +96,8 @@ class TripMateMetricsStore(
         val latencies = requests.map { it.latencyMs }.sorted()
         val errors = requests.filter { it.status == "error" }
         return TripMateMetricsSummary(
-            from, now, requests.size, requests.count { it.status == "success" }, requests.count { it.status == "fallback" }, errors.size,
-            if (requests.isEmpty()) 0.0 else errors.size.toDouble() / requests.size, latencies.averageOrZero().toLong(), percentile(latencies, .95),
+            from, now, requests.size, requests.count { it.status == "success" }, requests.count { it.status == "fallback" }, requests.count { it.status == "limited" }, requests.count { it.cacheHit },
+            if (requests.isEmpty()) 0.0 else requests.count { it.cacheHit }.toDouble() / requests.size, errors.size, if (requests.isEmpty()) 0.0 else errors.size.toDouble() / requests.size, latencies.averageOrZero().toLong(), percentile(latencies, .95),
             models.sumOf { it.inputTokens }, models.sumOf { it.outputTokens }, models.sumOf { it.totalTokens }, models.sumOf { it.estimatedCostUsd }, models.size,
             tools.groupingBy { it.tool }.eachCount(), tools.filter { it.status == "error" }.groupingBy { it.tool }.eachCount(),
             requests.sortedByDescending { it.latencyMs }.take(5), errors.sortedByDescending { it.at }.take(10).mapNotNull { it.error },
@@ -108,7 +112,10 @@ class TripMateMetricsStore(
             "tripmate_assistant_requests_total ${s.requestCount}",
             "tripmate_assistant_requests_success_total ${s.successfulRequests}",
             "tripmate_assistant_requests_fallback_total ${s.fallbackRequests}",
+            "tripmate_assistant_requests_limited_total ${s.limitedRequests}",
             "tripmate_assistant_requests_error_total ${s.errorCount}",
+            "tripmate_cache_hits_total ${s.cacheHits}",
+            "tripmate_cache_hit_rate ${String.format(Locale.US, "%.8f", s.cacheHitRate)}",
             "tripmate_assistant_request_latency_ms_avg ${s.averageRequestLatencyMs}",
             "tripmate_assistant_request_latency_ms_p95 ${s.p95RequestLatencyMs}",
             "tripmate_model_calls_total ${s.modelCalls}",

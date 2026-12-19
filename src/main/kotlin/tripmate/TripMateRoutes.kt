@@ -64,7 +64,8 @@ internal fun Route.tripMateRoutes(
         val body = parse(call.receiveText())
         val message = body["message"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
         if (message.isBlank()) return@post fail(call, "Введите сообщение.")
-        runCatching { agent.respond(call.parameters["tripId"].orEmpty(), message) }.fold(
+        val userKey = call.request.headers["X-TripMate-User"]?.take(120)?.ifBlank { null } ?: call.parameters["tripId"].orEmpty()
+        runCatching { agent.respond(call.parameters["tripId"].orEmpty(), message, userKey) }.fold(
             { response -> call.respondText(response.toJson().toString(), ContentType.Application.Json) },
             { error -> fail(call, error.message ?: "Агент не смог обработать запрос.", HttpStatusCode.BadGateway) },
         )
