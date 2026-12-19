@@ -51,6 +51,7 @@ private suspend fun requestOpenAi(body: JsonObject): JsonObject {
 class TripMateAgent(
     private val service: TripMateService = TripMateService(),
     private val request: suspend (JsonObject) -> JsonObject = ::requestOpenAi,
+    private val metrics: TripMateMetricsStore = TripMateMetricsStore(),
 ) {
     private val model = System.getenv("TRIPMATE_AGENT_MODEL")?.takeIf(String::isNotBlank) ?: "gpt-4.1"
     private val offline = System.getenv("TRIPMATE_AGENT_OFFLINE") == "true"
@@ -59,34 +60,49 @@ class TripMateAgent(
     suspend fun respond(tripId: String, message: String): TripMateAssistantResponse {
         require(message.isNotBlank() && message.length <= 4_000) { "Введите сообщение длиной до 4000 символов." }
         val trip = service.getTrip(tripId) ?: error("Поездка не найдена.")
-        if (offline) return fallback(tripId, message, trip)
-        return runCatching {
-            val response = request(initialRequest(trip, message))
-            continueWithTools(tripId, response, mutableListOf(), service.sourcesFor(message))
-        }.getOrElse { fallback(tripId, message, trip) }
+        val requestId = UUID.randomUUID().toString()
+        val startedAt = System.nanoTime()
+        if (offline) {
+            metrics.recordRequest(requestId, tripId, elapsedMs(startedAt), "fallback")
+            return fallback(requestId, tripId, message, trip).copy(requestId = requestId)
+        }
+        return try {
+            val response = callModel(requestId, tripId, "initial", initialRequest(trip, message))
+            val result = continueWithTools(requestId, tripId, response, mutableListOf(), service.sourcesFor(message))
+            metrics.recordRequest(requestId, tripId, elapsedMs(startedAt), "success")
+            result.copy(requestId = requestId)
+        } catch (failure: Exception) {
+            metrics.recordRequest(requestId, tripId, elapsedMs(startedAt), "fallback", error = failure.message)
+            fallback(requestId, tripId, message, trip).copy(requestId = requestId)
+        }
     }
 
     suspend fun confirm(confirmationId: String): TripMateAssistantResponse {
         val waiting = pending.remove(confirmationId) ?: error("Подтверждение не найдено или уже использовано.")
-        val execution = executeWrite(waiting.tripId, waiting.toolName, waiting.arguments, waiting.callId)
+        val requestId = UUID.randomUUID().toString()
+        val startedAt = System.nanoTime()
+        val execution = executeWrite(requestId, waiting.tripId, waiting.toolName, waiting.arguments, waiting.callId)
         val calls = waiting.calls.toMutableList().apply { add(execution.call) }
         val trip = service.getTrip(waiting.tripId) ?: error("Поездка не найдена.")
         if (waiting.responseId == null) {
-            return TripMateAssistantResponse(
-                UUID.randomUUID().toString(), execution.call.result, trip, calls, null, service.sourcesFor(execution.call.result), "offline-fallback", true,
-            )
+            metrics.recordRequest(requestId, waiting.tripId, elapsedMs(startedAt), "success")
+            return TripMateAssistantResponse(requestId, execution.call.result, trip, calls, null, service.sourcesFor(execution.call.result), "offline-fallback", true)
         }
         return runCatching {
-            val response = request(continueRequest(waiting.responseId, waiting.outputsBeforeConfirmation + execution.output))
-            continueWithTools(waiting.tripId, response, calls, service.sourcesFor(execution.call.result))
+            val response = callModel(requestId, waiting.tripId, "after_confirmation", continueRequest(waiting.responseId, waiting.outputsBeforeConfirmation + execution.output))
+            val result = continueWithTools(requestId, waiting.tripId, response, calls, service.sourcesFor(execution.call.result))
+            metrics.recordRequest(requestId, waiting.tripId, elapsedMs(startedAt), "success")
+            result.copy(requestId = requestId)
         }.getOrElse {
+            metrics.recordRequest(requestId, waiting.tripId, elapsedMs(startedAt), "error", error = it.message)
             TripMateAssistantResponse(
-                UUID.randomUUID().toString(), "Изменение выполнено, но итоговый ответ модели недоступен: ${it.message ?: "неизвестная ошибка"}", service.getTrip(waiting.tripId)!!, calls, null, emptyList(), model, false,
+                requestId, "Изменение выполнено, но итоговый ответ модели недоступен: ${it.message ?: "неизвестная ошибка"}", service.getTrip(waiting.tripId)!!, calls, null, emptyList(), model, false,
             )
         }
     }
 
     private suspend fun continueWithTools(
+        requestId: String,
         tripId: String,
         firstResponse: JsonObject,
         calls: MutableList<TripMateToolCall>,
@@ -111,17 +127,18 @@ class TripMateAgent(
                     val confirmationId = UUID.randomUUID().toString()
                     val action = TripMatePendingAction(confirmationId, name, actionSummary(name, arguments), arguments)
                     val execution = PendingExecution(tripId, name, arguments, callId, response["id"]?.jsonPrimitive?.contentOrNull, outputs.toList(), calls.toList())
+                    metrics.recordToolCall(requestId, tripId, name, 0, "awaiting_confirmation")
                     pending[confirmationId] = execution
                     calls += TripMateToolCall(name, arguments, action.summary, "awaiting_confirmation")
                     val trip = service.getTrip(tripId) ?: error("Поездка не найдена.")
                     return TripMateAssistantResponse(UUID.randomUUID().toString(), "Чтобы изменить маршрут, подтвердите действие: ${action.summary}", trip, calls, action, sources, model, false)
                 }
-                val execution = executeRead(tripId, name, arguments, callId)
+                val execution = executeRead(requestId, tripId, name, arguments, callId)
                 calls += execution.call
                 outputs += execution.output
             }
             val previousId = response["id"]?.jsonPrimitive?.contentOrNull ?: error("Модель не вернула id ответа.")
-            response = request(continueRequest(previousId, outputs))
+            response = callModel(requestId, tripId, "tool_round", continueRequest(previousId, outputs))
         }
         error("TripMate-агент достиг лимита раундов инструментов.")
     }
@@ -142,8 +159,9 @@ class TripMateAgent(
         put("tool_choice", "auto")
     }
 
-    private fun executeRead(tripId: String, name: String, rawArguments: String, callId: String): ToolExecution {
+    private fun executeRead(requestId: String, tripId: String, name: String, rawArguments: String, callId: String): ToolExecution {
         val arguments = parse(rawArguments)
+        val startedAt = System.nanoTime()
         return runCatching {
             val result = when (name) {
                 "search_places" -> {
@@ -158,15 +176,18 @@ class TripMateAgent(
                 "get_trip_summary" -> service.getTrip(tripId)!!.summaryJson().toString()
                 else -> error("Неизвестный read-инструмент: $name")
             }
+            metrics.recordToolCall(requestId, tripId, name, elapsedMs(startedAt), "success")
             ToolExecution(TripMateToolCall(name, rawArguments, result, "ok"), functionOutput(callId, result))
         }.getOrElse { failure ->
             val result = "Ошибка инструмента $name: ${failure.message ?: "не удалось выполнить"}"
+            metrics.recordToolCall(requestId, tripId, name, elapsedMs(startedAt), "error", failure.message)
             ToolExecution(TripMateToolCall(name, rawArguments, result, "error"), functionOutput(callId, result))
         }
     }
 
-    private fun executeWrite(tripId: String, name: String, rawArguments: String, callId: String): ToolExecution {
+    private fun executeWrite(requestId: String, tripId: String, name: String, rawArguments: String, callId: String): ToolExecution {
         val arguments = parse(rawArguments)
+        val startedAt = System.nanoTime()
         return runCatching {
             val trip = when (name) {
                 "create_itinerary", "update_itinerary" -> service.replaceItineraryDay(
@@ -178,28 +199,33 @@ class TripMateAgent(
                 else -> error("Неизвестный write-инструмент: $name")
             }
             val result = "Маршрут обновлён: день ${arguments["day"]?.jsonPrimitive?.intOrNull}."
+            metrics.recordToolCall(requestId, tripId, name, elapsedMs(startedAt), "success")
             ToolExecution(TripMateToolCall(name, rawArguments, result, "ok"), functionOutput(callId, trip.summaryJson().toString()))
         }.getOrElse { failure ->
             val result = "Ошибка инструмента $name: ${failure.message ?: "не удалось изменить маршрут"}"
+            metrics.recordToolCall(requestId, tripId, name, elapsedMs(startedAt), "error", failure.message)
             ToolExecution(TripMateToolCall(name, rawArguments, result, "error"), functionOutput(callId, result))
         }
     }
 
-    private fun fallback(tripId: String, message: String, trip: TripMateTrip): TripMateAssistantResponse {
+    private fun fallback(requestId: String, tripId: String, message: String, trip: TripMateTrip): TripMateAssistantResponse {
         val lower = message.lowercase()
         return when {
             lower.contains("бюджет") || lower.contains("стоим") -> {
                 val budget = service.calculateBudget(tripId)
+                metrics.recordToolCall(requestId, tripId, "calculate_budget", 0, "success")
                 TripMateAssistantResponse(UUID.randomUUID().toString(), "Ориентировочный бюджет: ${budget.total} ${budget.currency}. Активности: ${budget.activities}, еда: ${budget.food}, транспорт: ${budget.transport}.", trip, listOf(TripMateToolCall("calculate_budget", "{}", budgetJson(budget), "ok")), null, service.sourcesFor(message), "offline-fallback", true)
             }
             lower.contains("добав") || lower.contains("замен") || lower.contains("маршрут") -> {
                 val args = buildJsonObject { put("day", 3); put("title", "День после изменения планов"); put("place_ids", buildJsonArray { add(JsonPrimitive("national-gallery")); add(JsonPrimitive("coffee-guide")) }) }.toString()
                 val id = UUID.randomUUID().toString(); val action = TripMatePendingAction(id, "update_itinerary", "изменить день 3 и добавить Национальную галерею", args)
+                metrics.recordToolCall(requestId, tripId, "update_itinerary", 0, "awaiting_confirmation")
                 pending[id] = PendingExecution(tripId, "update_itinerary", args, "offline-update", null, emptyList(), emptyList())
                 TripMateAssistantResponse(UUID.randomUUID().toString(), "Я подготовил изменение маршрута. Подтвердите его перед сохранением.", trip, listOf(TripMateToolCall("update_itinerary", args, action.summary, "awaiting_confirmation")), action, service.sourcesFor(message), "offline-fallback", true)
             }
             else -> {
                 val places = service.searchPlaces(tripId, message)
+                metrics.recordToolCall(requestId, tripId, "search_places", 0, "success")
                 TripMateAssistantResponse(UUID.randomUUID().toString(), if (places.isEmpty()) "Не нашёл подходящих мест. Уточните интерес или категорию." else "Нашёл: ${places.take(3).joinToString { it.name }}.", trip, listOf(TripMateToolCall("search_places", "{\"query\":\"${message.replace("\"", "\\\"")}\"}", placesJson(places), "ok")), null, service.sourcesFor(message), "offline-fallback", true)
             }
         }
@@ -220,13 +246,32 @@ class TripMateAgent(
         .joinToString("\n")
         .ifBlank { "Модель не вернула текстовый ответ." }
 
+    private suspend fun callModel(requestId: String, tripId: String, phase: String, body: JsonObject): JsonObject {
+        val startedAt = System.nanoTime()
+        return try {
+            val response = request(body)
+            val usage = response["usage"]?.jsonObject
+            val inputTokens = usage?.intValue("input_tokens") ?: usage?.intValue("prompt_tokens") ?: 0
+            val outputTokens = usage?.intValue("output_tokens") ?: usage?.intValue("completion_tokens") ?: 0
+            metrics.recordModelCall(requestId, tripId, model, phase, elapsedMs(startedAt), inputTokens, outputTokens, "success")
+            response
+        } catch (failure: Exception) {
+            metrics.recordModelCall(requestId, tripId, model, phase, elapsedMs(startedAt), 0, 0, "error", failure.message)
+            throw failure
+        }
+    }
+
     private fun functionOutput(callId: String, result: String) = buildJsonObject { put("type", "function_call_output"); put("call_id", callId); put("output", result) }
 
     private fun parse(raw: String) = runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrDefault(JsonObject(emptyMap()))
 
+    private fun elapsedMs(startedAt: Long) = (System.nanoTime() - startedAt) / 1_000_000
+
     private data class ToolExecution(val call: TripMateToolCall, val output: JsonObject)
     private data class PendingExecution(val tripId: String, val toolName: String, val arguments: String, val callId: String, val responseId: String?, val outputsBeforeConfirmation: List<JsonObject>, val calls: List<TripMateToolCall>)
 }
+
+private fun JsonObject.intValue(key: String) = this[key]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
 
 private fun toolSchemas() = buildJsonArray {
     add(tool("search_places", "Найти места в каталоге поездки.", buildJsonObject { put("type", "object"); put("properties", buildJsonObject { put("query", buildJsonObject { put("type", "string") }); put("category", buildJsonObject { put("type", "string") }); put("max_cost", buildJsonObject { put("type", "number") }) }); put("required", buildJsonArray { add(JsonPrimitive("query")) }); put("additionalProperties", false) }))

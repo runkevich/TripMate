@@ -11,11 +11,16 @@ private val port = System.getenv("PORT")?.toIntOrNull()?.takeIf { it in 1024..65
 
 fun main() {
     println("TripMate is available at http://$host:$port/tripmate/")
+    val metrics = tripmate.TripMateMetricsStore()
+    val service = tripmate.TripMateService()
+    val agent = tripmate.TripMateAgent(service, metrics = metrics)
+    val observer = tripmate.TripMateObserver(metrics)
+    tripmate.TripMateObserverScheduler(observer).start()
     embeddedServer(Netty, host = host, port = port) {
         routing {
             get("/") { call.respondRedirect("/tripmate/") }
             staticResources("/", "web")
-            tripMateRoutes()
+            tripMateRoutes(service, metrics, agent, observer)
         }
     }.start(wait = true)
 }

@@ -1,6 +1,6 @@
 # TripMate
 
-Standalone-монорепозиторий проекта AI Advent — День 31: backend, web-клиент, Expo-мобильное приложение и общий TypeScript API-клиент.
+Standalone-монорепозиторий проекта AI Advent — Дни 31–33: backend, web-клиент, Expo-мобильное приложение, агент, наблюдаемость и общий TypeScript API-клиент.
 
 TripMate создаёт маршрут по Праге и отвечает на вопросы о поездке. AI-контекст собирается из текущего маршрута, каталога мест и встроенного путеводителя. При недоступном OpenAI сервис использует безопасный offline fallback.
 
@@ -49,6 +49,28 @@ TRIPMATE_BASE_URL=http://127.0.0.1:8080 sh scripts/tripmate_agent_smoke.sh
 
 В обычном режиме агент использует `TRIPMATE_AGENT_MODEL` или модель `gpt-4.1`; ключ остаётся на backend и не передаётся клиенту.
 
+### Мониторинг и observer · День 33
+
+TripMate записывает latency, токены, стоимость, ошибки, fallback-запросы и вызовы инструментов. Доступны JSON-сводка, Prometheus exposition и observer API:
+
+```bash
+curl http://127.0.0.1:8080/api/tripmate/monitoring/summary?hours=24
+curl http://127.0.0.1:8080/api/tripmate/monitoring/prometheus?hours=24
+curl http://127.0.0.1:8080/api/tripmate/observer/report?hours=24
+curl -X POST http://127.0.0.1:8080/api/tripmate/observer/ask \
+  -H 'Content-Type: application/json' \
+  -d '{"question":"Какие инструменты вызываются чаще всего?","hours":24}'
+```
+
+Prometheus и Grafana запускаются на том же VPS через Compose:
+
+```bash
+cd deploy
+docker compose up -d --build
+```
+
+Grafana получает dashboard `TripMate AI Overview`. Для расписания отчётов в Telegram задайте `TELEGRAM_BOT_TOKEN`, `TRIPMATE_REPORT_CHAT_ID` и `TRIPMATE_REPORT_INTERVAL_MINUTES` в `deploy/.env`.
+
 ## Структура
 
 - `src/main/kotlin/tripmate` — Ktor API, каталог, маршрут и AI-помощник
@@ -58,6 +80,7 @@ TRIPMATE_BASE_URL=http://127.0.0.1:8080 sh scripts/tripmate_agent_smoke.sh
 - `packages/contracts` — общие TypeScript-типы
 - `packages/api-client` — общий клиент API
 - `deploy` — Docker Compose, Caddy и скрипт деплоя
+- `deploy/monitoring` — Prometheus-конфиг, Grafana datasource и dashboard
 
 ## API
 

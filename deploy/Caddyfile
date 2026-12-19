@@ -2,3 +2,7 @@
     reverse_proxy tripmate:8080
 }
 
+{$TRIPMATE_MONITORING_DOMAIN:monitoring.local} {
+    reverse_proxy grafana:3000
+}
+

@@ -21,7 +21,12 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-internal fun Route.tripMateRoutes(service: TripMateService = TripMateService(), agent: TripMateAgent = TripMateAgent(service)) {
+internal fun Route.tripMateRoutes(
+    service: TripMateService = TripMateService(),
+    metrics: TripMateMetricsStore = TripMateMetricsStore(),
+    agent: TripMateAgent = TripMateAgent(service),
+    observer: TripMateObserver = TripMateObserver(metrics),
+) {
     get("/api/tripmate/health") {
         call.respondText("""{"service":"tripmate","status":"ok","version":"day31"}""", ContentType.Application.Json)
     }
@@ -72,6 +77,25 @@ internal fun Route.tripMateRoutes(service: TripMateService = TripMateService(), 
             { response -> call.respondText(response.toJson().toString(), ContentType.Application.Json) },
             { error -> fail(call, error.message ?: "Не удалось подтвердить действие.", HttpStatusCode.BadRequest) },
         )
+    }
+    get("/api/tripmate/monitoring/summary") {
+        val hours = call.request.queryParameters["hours"]?.toLongOrNull()?.coerceIn(1, 24 * 30) ?: 24
+        call.respondText(metrics.summary(hours).toJson().toString(), ContentType.Application.Json)
+    }
+    get("/api/tripmate/monitoring/prometheus") {
+        val hours = call.request.queryParameters["hours"]?.toLongOrNull()?.coerceIn(1, 24 * 30) ?: 24
+        call.respondText(metrics.prometheus(hours), ContentType.Text.Plain)
+    }
+    get("/api/tripmate/observer/report") {
+        val hours = call.request.queryParameters["hours"]?.toLongOrNull()?.coerceIn(1, 24 * 30) ?: 24
+        call.respondText(observer.report(hours).toJson().toString(), ContentType.Application.Json)
+    }
+    post("/api/tripmate/observer/ask") {
+        val body = parse(call.receiveText())
+        val question = body["question"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+        val hours = body["hours"]?.jsonPrimitive?.intOrNull?.toLong()?.coerceIn(1, 24 * 30) ?: 24
+        if (question.isBlank()) return@post fail(call, "Введите вопрос наблюдателю.")
+        call.respondText(buildJsonObject { put("question", question); put("periodHours", hours); put("answer", observer.ask(question, hours)); put("summary", metrics.summary(hours).toJson()) }.toString(), ContentType.Application.Json)
     }
 }
 
