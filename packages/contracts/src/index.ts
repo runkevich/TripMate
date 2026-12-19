@@ -52,5 +52,30 @@ export type ChatResponse = {
   usedFallback: boolean;
 };
 
+export type TripMateToolCall = {
+  name: string;
+  arguments: string;
+  result: string;
+  status: string;
+};
+
+export type TripMatePendingAction = {
+  confirmationId: string;
+  toolName: string;
+  summary: string;
+  arguments: string;
+};
+
+export type AssistantResponse = {
+  requestId: string;
+  answer: string;
+  trip: TripMateTrip;
+  toolCalls: TripMateToolCall[];
+  pendingAction?: TripMatePendingAction;
+  sources: TripMateSource[];
+  model: string;
+  usedFallback: boolean;
+};
+
 export type HealthResponse = { service: string; status: string; version: string };
 

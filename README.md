@@ -36,6 +36,19 @@ EXPO_PUBLIC_API_URL=http://192.168.1.10:8080 npm run mobile:start
 TRIPMATE_BASE_URL=http://127.0.0.1:8080 sh scripts/tripmate_smoke.sh
 ```
 
+### Агент TripMate
+
+TripMate поддерживает агентский endpoint `/api/tripmate/trips/{id}/assistant`. Модель может вызвать инструменты поиска, фильтрации, расчёта бюджета, сводки поездки и изменения маршрута. Write-операции возвращают `pendingAction` и `confirmationId` и сохраняются только после подтверждения пользователя через `/api/tripmate/confirm`.
+
+Для воспроизводимого локального сценария без внешней модели:
+
+```bash
+TRIPMATE_AGENT_OFFLINE=true HOST=127.0.0.1 PORT=8080 ./gradlew runWeb
+TRIPMATE_BASE_URL=http://127.0.0.1:8080 sh scripts/tripmate_agent_smoke.sh
+```
+
+В обычном режиме агент использует `TRIPMATE_AGENT_MODEL` или модель `gpt-4.1`; ключ остаётся на backend и не передаётся клиенту.
+
 ## Структура
 
 - `src/main/kotlin/tripmate` — Ktor API, каталог, маршрут и AI-помощник
@@ -52,6 +65,8 @@ TRIPMATE_BASE_URL=http://127.0.0.1:8080 sh scripts/tripmate_smoke.sh
 - `POST /api/tripmate/trips`
 - `GET /api/tripmate/trips/{id}`
 - `POST /api/tripmate/trips/{id}/chat`
+- `POST /api/tripmate/trips/{id}/assistant`
+- `POST /api/tripmate/confirm`
 
 ## Деплой
 

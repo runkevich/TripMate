@@ -54,3 +54,36 @@ data class TripMateChatResponse(
     val usedFallback: Boolean,
 )
 
+data class TripMateToolCall(
+    val name: String,
+    val arguments: String,
+    val result: String,
+    val status: String,
+)
+
+data class TripMatePendingAction(
+    val confirmationId: String,
+    val toolName: String,
+    val summary: String,
+    val arguments: String,
+)
+
+data class TripMateAssistantResponse(
+    val requestId: String,
+    val answer: String,
+    val trip: TripMateTrip,
+    val toolCalls: List<TripMateToolCall>,
+    val pendingAction: TripMatePendingAction?,
+    val sources: List<TripMateSource>,
+    val model: String,
+    val usedFallback: Boolean,
+)
+
+data class TripMateBudget(
+    val activities: Double,
+    val food: Double,
+    val transport: Double,
+    val total: Double,
+    val currency: String,
+)
+

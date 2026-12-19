@@ -11,7 +11,7 @@
 <body>
   <main class="shell">
     <header class="hero">
-      <div class="eyebrow">AI Advent · День 31</div>
+      <div class="eyebrow">AI Advent · День 32</div>
       <h1>TripMate</h1>
       <p>Спланируйте поездку, задайте вопрос и получите маршрут с объяснением от AI-помощника.</p>
       <span class="status" id="health">Проверяем API…</span>
@@ -52,6 +52,8 @@
           <button class="button primary" type="submit">Спросить TripMate</button>
         </form>
         <div class="sources" id="sources" hidden><h3>Использованные источники</h3><div id="source-list"></div></div>
+        <div class="tools" id="tools" hidden><h3>Инструменты агента</h3><div id="tool-list"></div></div>
+        <div class="confirmation" id="confirmation" hidden><strong id="confirmation-text"></strong><div><button class="button primary" id="confirm-button" type="button">Подтвердить изменение</button><button class="button secondary" id="cancel-button" type="button">Отмена</button></div></div>
         <p class="notice" id="chat-notice" role="status"></p>
       </div>
     </section>

@@ -21,7 +21,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-internal fun Route.tripMateRoutes(service: TripMateService = TripMateService()) {
+internal fun Route.tripMateRoutes(service: TripMateService = TripMateService(), agent: TripMateAgent = TripMateAgent(service)) {
     get("/api/tripmate/health") {
         call.respondText("""{"service":"tripmate","status":"ok","version":"day31"}""", ContentType.Application.Json)
     }
@@ -55,6 +55,24 @@ internal fun Route.tripMateRoutes(service: TripMateService = TripMateService()) 
             { error -> fail(call, error.message ?: "Не удалось обработать запрос.", HttpStatusCode.BadGateway) },
         )
     }
+    post("/api/tripmate/trips/{tripId}/assistant") {
+        val body = parse(call.receiveText())
+        val message = body["message"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+        if (message.isBlank()) return@post fail(call, "Введите сообщение.")
+        runCatching { agent.respond(call.parameters["tripId"].orEmpty(), message) }.fold(
+            { response -> call.respondText(response.toJson().toString(), ContentType.Application.Json) },
+            { error -> fail(call, error.message ?: "Агент не смог обработать запрос.", HttpStatusCode.BadGateway) },
+        )
+    }
+    post("/api/tripmate/confirm") {
+        val body = parse(call.receiveText())
+        val confirmationId = body["confirmationId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (confirmationId.isBlank()) return@post fail(call, "Нужен confirmationId.")
+        runCatching { agent.confirm(confirmationId) }.fold(
+            { response -> call.respondText(response.toJson().toString(), ContentType.Application.Json) },
+            { error -> fail(call, error.message ?: "Не удалось подтвердить действие.", HttpStatusCode.BadRequest) },
+        )
+    }
 }
 
 private fun parse(raw: String): JsonObject = runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrDefault(JsonObject(emptyMap()))
@@ -63,7 +81,7 @@ private suspend fun fail(call: io.ktor.server.application.ApplicationCall, messa
     call.respondText(buildJsonObject { put("error", message.take(700)) }.toString(), ContentType.Application.Json, status)
 }
 
-private fun TripMateTrip.toJson() = buildJsonObject {
+internal fun TripMateTrip.toJson() = buildJsonObject {
     put("id", id); put("destination", destination); put("startDate", startDate); put("endDate", endDate); put("travelers", travelers); put("budget", budget); put("currency", currency); put("createdAt", createdAt)
     put("interests", JsonArray(interests.map(::JsonPrimitive)))
     put("itinerary", JsonArray(itinerary.map { day -> buildJsonObject { put("day", day.day); put("title", day.title); put("activities", JsonArray(day.activities.map { activity -> buildJsonObject { put("id", activity.id); put("name", activity.name); put("category", activity.category); put("description", activity.description); put("durationMinutes", activity.durationMinutes); put("estimatedCost", activity.estimatedCost) } })) } }))
@@ -71,6 +89,13 @@ private fun TripMateTrip.toJson() = buildJsonObject {
 
 private fun TripMateChatResponse.toJson() = buildJsonObject {
     put("requestId", requestId); put("answer", answer); put("trip", trip.toJson()); put("model", model); put("usedFallback", usedFallback)
+    put("sources", JsonArray(sources.map { source -> buildJsonObject { put("title", source.title); put("type", source.type); put("excerpt", source.excerpt) } }))
+}
+
+private fun TripMateAssistantResponse.toJson() = buildJsonObject {
+    put("requestId", requestId); put("answer", answer); put("trip", trip.toJson()); put("model", model); put("usedFallback", usedFallback)
+    put("toolCalls", JsonArray(toolCalls.map { call -> buildJsonObject { put("name", call.name); put("arguments", call.arguments); put("result", call.result); put("status", call.status) } }))
+    pendingAction?.let { action -> put("pendingAction", buildJsonObject { put("confirmationId", action.confirmationId); put("toolName", action.toolName); put("summary", action.summary); put("arguments", action.arguments) }) }
     put("sources", JsonArray(sources.map { source -> buildJsonObject { put("title", source.title); put("type", source.type); put("excerpt", source.excerpt) } }))
 }
 

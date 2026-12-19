@@ -24,6 +24,29 @@ function renderSources(sources) {
   $('#source-list').innerHTML = sources.map((source) => `<div class="source"><strong>${escapeHtml(source.title)}</strong>${escapeHtml(source.excerpt)}</div>`).join('');
 }
 
+function renderTools(toolCalls) {
+  if (!toolCalls?.length) { $('#tools').hidden = true; return; }
+  $('#tools').hidden = false;
+  $('#tool-list').innerHTML = toolCalls.map((call) => `<div class="tool-row"><div><strong>${escapeHtml(call.name)} · ${escapeHtml(call.status)}</strong><small>${escapeHtml(call.result)}</small></div></div>`).join('');
+}
+
+function renderConfirmation(action) {
+  const box = $('#confirmation');
+  box.hidden = !action;
+  if (action) { $('#confirmation-text').textContent = `TripMate хочет ${action.summary}. Изменения ещё не сохранены.`; box.dataset.confirmationId = action.confirmationId; }
+  else delete box.dataset.confirmationId;
+}
+
+function applyAssistantResponse(response) {
+  state.trip = response.trip;
+  renderTrip(state.trip);
+  addBubble('assistant', response.answer);
+  renderSources(response.sources);
+  renderTools(response.toolCalls);
+  renderConfirmation(response.pendingAction);
+  showNotice('#chat-notice', response.usedFallback ? 'Агент работает в offline fallback.' : `Агент использовал модель: ${response.model}`);
+}
+
 function escapeHtml(value) { return String(value ?? '').replace(/[&<>'"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[char])); }
 
 async function request(path, options = {}) {
@@ -43,9 +66,17 @@ $('#trip-form').addEventListener('submit', async (event) => {
 
 $('#chat-form').addEventListener('submit', async (event) => {
   event.preventDefault(); if (!state.trip) return; const input = $('#message'); const message = input.value.trim(); if (!message) return; const button = event.currentTarget.querySelector('button'); addBubble('user', message); input.value = ''; button.disabled = true; showNotice('#chat-notice', 'TripMate ищет подходящий контекст…');
-  try { const response = await request(`/api/tripmate/trips/${encodeURIComponent(state.trip.id)}/chat`, { method: 'POST', body: JSON.stringify({ message }) }); addBubble('assistant', response.answer); renderSources(response.sources); showNotice('#chat-notice', response.usedFallback ? 'Ответ получен в offline fallback: ключ модели не нужен для локального демо.' : `Ответ модели: ${response.model}`); }
+  try { const response = await request(`/api/tripmate/trips/${encodeURIComponent(state.trip.id)}/assistant`, { method: 'POST', body: JSON.stringify({ message }) }); applyAssistantResponse(response); }
   catch (error) { addBubble('assistant', `Не удалось обработать запрос: ${error.message}`); showNotice('#chat-notice', ''); } finally { button.disabled = false; }
 });
+
+$('#confirm-button').addEventListener('click', async () => {
+  const confirmationId = $('#confirmation').dataset.confirmationId; if (!confirmationId) return; const button = $('#confirm-button'); button.disabled = true; showNotice('#chat-notice', 'Сохраняю изменение маршрута…');
+  try { applyAssistantResponse(await request('/api/tripmate/confirm', { method: 'POST', body: JSON.stringify({ confirmationId }) })); }
+  catch (error) { showNotice('#chat-notice', `Не удалось подтвердить действие: ${error.message}`); } finally { button.disabled = false; }
+});
+
+$('#cancel-button').addEventListener('click', () => renderConfirmation(null));
 
 document.querySelectorAll('[data-prompt]').forEach((button) => button.addEventListener('click', () => { $('#message').value = button.dataset.prompt; $('#message').focus(); }));
 

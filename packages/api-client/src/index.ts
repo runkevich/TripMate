@@ -1,6 +1,7 @@
 import type {
   ChatRequest,
   ChatResponse,
+  AssistantResponse,
   CreateTripRequest,
   HealthResponse,
   TripMateTrip,
@@ -24,6 +25,8 @@ export function createTripMateApi(baseUrl = '') {
     createTrip: (payload: CreateTripRequest) => request<TripMateTrip>('/api/tripmate/trips', { method: 'POST', body: JSON.stringify(payload) }),
     getTrip: (tripId: string) => request<TripMateTrip>(`/api/tripmate/trips/${encodeURIComponent(tripId)}`),
     chat: (tripId: string, payload: ChatRequest) => request<ChatResponse>(`/api/tripmate/trips/${encodeURIComponent(tripId)}/chat`, { method: 'POST', body: JSON.stringify(payload) }),
+    assistant: (tripId: string, payload: ChatRequest) => request<AssistantResponse>(`/api/tripmate/trips/${encodeURIComponent(tripId)}/assistant`, { method: 'POST', body: JSON.stringify(payload) }),
+    confirm: (confirmationId: string) => request<AssistantResponse>('/api/tripmate/confirm', { method: 'POST', body: JSON.stringify({ confirmationId }) }),
   };
 }
 

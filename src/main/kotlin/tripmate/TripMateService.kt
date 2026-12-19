@@ -27,6 +27,41 @@ class TripMateService(
 
     fun getTrip(id: String): TripMateTrip? = trips[id]
 
+    fun sourcesFor(query: String): List<TripMateSource> = catalog.relevantGuides(query)
+
+    fun searchPlaces(tripId: String, query: String, category: String? = null, maxCost: Double? = null): List<TripMatePlace> {
+        val trip = trips[tripId] ?: error("Поездка не найдена.")
+        return catalog.search(trip.destination, query, limit = 10)
+            .filter { category.isNullOrBlank() || it.category.equals(category, ignoreCase = true) }
+            .filter { maxCost == null || it.estimatedCost <= maxCost }
+    }
+
+    fun filterPlaces(tripId: String, placeIds: List<String>, maxCost: Double? = null, maxDuration: Int? = null): List<TripMatePlace> {
+        val trip = trips[tripId] ?: error("Поездка не найдена.")
+        return catalog.allPlaces(trip.destination).filter { place ->
+            place.id in placeIds && (maxCost == null || place.estimatedCost <= maxCost) && (maxDuration == null || place.durationMinutes <= maxDuration)
+        }
+    }
+
+    fun calculateBudget(tripId: String): TripMateBudget {
+        val trip = trips[tripId] ?: error("Поездка не найдена.")
+        val activities = trip.itinerary.sumOf { day -> day.activities.sumOf { it.estimatedCost } }
+        val food = trip.itinerary.sumOf { it.activities.size } * 18.0 * trip.travelers
+        val transport = trip.itinerary.size * 8.0 * trip.travelers
+        return TripMateBudget(activities, food, transport, activities + food + transport, trip.currency)
+    }
+
+    fun replaceItineraryDay(tripId: String, dayNumber: Int, title: String, placeIds: List<String>): TripMateTrip {
+        val current = trips[tripId] ?: error("Поездка не найдена.")
+        require(dayNumber in 1..14) { "Номер дня должен быть от 1 до 14." }
+        val places = filterPlaces(tripId, placeIds)
+        require(places.isNotEmpty()) { "Не найдено ни одного места для нового дня." }
+        val replacement = TripMateDay(dayNumber, title.ifBlank { "Обновлённый день" }, places.map { it.toActivity() })
+        val updated = current.copy(itinerary = current.itinerary.filterNot { it.day == dayNumber } + replacement).sortedItinerary()
+        trips[tripId] = updated
+        return updated
+    }
+
     suspend fun chat(tripId: String, message: String): TripMateChatResponse {
         require(message.isNotBlank() && message.length <= 4_000) { "Введите сообщение длиной до 4000 символов." }
         val trip = trips[tripId] ?: error("Поездка не найдена.")
@@ -69,5 +104,7 @@ class TripMateService(
     }
 
     private fun TripMatePlace.toActivity() = TripMateActivity(id, name, category, description, durationMinutes, estimatedCost)
+
+    private fun TripMateTrip.sortedItinerary() = copy(itinerary = itinerary.sortedBy { it.day })
 }
 
