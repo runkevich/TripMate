@@ -51,6 +51,16 @@ internal fun Route.tripMateRoutes(
         if (trip == null) fail(call, "Поездка не найдена.", HttpStatusCode.NotFound)
         else call.respondText(trip.toJson().toString(), ContentType.Application.Json)
     }
+    post("/api/tripmate/trips/{tripId}/surprise") {
+        val body = parse(call.receiveText())
+        val variant = body["variant"]?.jsonPrimitive?.intOrNull ?: 0
+        val day = body["day"]?.jsonPrimitive?.intOrNull
+        val maxCost = body["maxCost"]?.jsonPrimitive?.doubleOrNull
+        runCatching { service.surprise(call.parameters["tripId"].orEmpty(), variant, day, maxCost) }.fold(
+            { plan -> call.respondText(plan.toJson().toString(), ContentType.Application.Json) },
+            { error -> fail(call, error.message ?: "Не удалось собрать сюрприз.", HttpStatusCode.BadRequest) },
+        )
+    }
     post("/api/tripmate/trips/{tripId}/chat") {
         val body = parse(call.receiveText())
         val message = body["message"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
@@ -122,5 +132,11 @@ private fun TripMateAssistantResponse.toJson() = buildJsonObject {
     put("toolCalls", JsonArray(toolCalls.map { call -> buildJsonObject { put("name", call.name); put("arguments", call.arguments); put("result", call.result); put("status", call.status) } }))
     pendingAction?.let { action -> put("pendingAction", buildJsonObject { put("confirmationId", action.confirmationId); put("toolName", action.toolName); put("summary", action.summary); put("arguments", action.arguments) }) }
     put("sources", JsonArray(sources.map { source -> buildJsonObject { put("title", source.title); put("type", source.type); put("excerpt", source.excerpt) } }))
+}
+
+private fun TripMateSurprisePlan.toJson() = buildJsonObject {
+    put("requestId", requestId); put("title", title); put("subtitle", subtitle); put("mood", mood); put("day", day)
+    put("activities", JsonArray(activities.map { activity -> buildJsonObject { put("id", activity.id); put("name", activity.name); put("category", activity.category); put("description", activity.description); put("durationMinutes", activity.durationMinutes); put("estimatedCost", activity.estimatedCost) } }))
+    put("totalCost", totalCost); put("totalMinutes", totalMinutes); put("budgetShare", budgetShare); put("why", why); put("rainPlan", rainPlan); put("generatedAt", generatedAt)
 }
 

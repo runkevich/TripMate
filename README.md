@@ -85,6 +85,16 @@ TRIPMATE_BASE_URL=http://127.0.0.1:8080 DAY34_REQUESTS=24 DAY34_WORKERS=8 \
 
 В результате видны `cacheHitsAdded`, `limitedAdded`, средняя и p95 latency, а также метрики до/после. При исчерпании лимита пользователь получает объяснение причины, а не пустой ответ.
 
+### TripMate Surprise · День 35
+
+Режим «Удиви меня» собирает из каталога поездки маленькое приключение на выбранный день: настроение, три остановки, длительность, стоимость, причину выбора и план на случай дождя. Кнопка доступна в web и mobile-клиентах, а повторный клик выдаёт следующий вариант.
+
+```bash
+curl -X POST http://127.0.0.1:8080/api/tripmate/trips/<trip-id>/surprise \
+  -H 'Content-Type: application/json' \
+  -d '{"variant":0}'
+```
+
 ## Структура
 
 - `src/main/kotlin/tripmate` — Ktor API, каталог, маршрут и AI-помощник
@@ -101,6 +111,7 @@ TRIPMATE_BASE_URL=http://127.0.0.1:8080 DAY34_REQUESTS=24 DAY34_WORKERS=8 \
 - `GET /api/tripmate/health`
 - `POST /api/tripmate/trips`
 - `GET /api/tripmate/trips/{id}`
+- `POST /api/tripmate/trips/{id}/surprise`
 - `POST /api/tripmate/trips/{id}/chat`
 - `POST /api/tripmate/trips/{id}/assistant`
 - `POST /api/tripmate/confirm`

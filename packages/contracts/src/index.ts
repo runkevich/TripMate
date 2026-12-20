@@ -13,6 +13,21 @@ export type TripMateDay = {
   activities: TripMateActivity[];
 };
 
+export type TripMateSurprisePlan = {
+  requestId: string;
+  title: string;
+  subtitle: string;
+  mood: string;
+  day: number;
+  activities: TripMateActivity[];
+  totalCost: number;
+  totalMinutes: number;
+  budgetShare: number;
+  why: string;
+  rainPlan: string;
+  generatedAt: string;
+};
+
 export type TripMateTrip = {
   id: string;
   destination: string;

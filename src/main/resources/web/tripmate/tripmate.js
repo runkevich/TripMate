@@ -1,4 +1,4 @@
-const state = { trip: null };
+const state = { trip: null, surpriseVariant: 0 };
 const $ = (selector) => document.querySelector(selector);
 
 function showNotice(selector, text) { $(selector).textContent = text || ''; }
@@ -12,6 +12,21 @@ function renderTrip(trip) {
     <section class="day"><h3>День ${day.day} · ${escapeHtml(day.title)}</h3>
       ${day.activities.map((activity) => `<article class="activity"><span class="activity-dot"></span><div><strong>${escapeHtml(activity.name)}</strong><small>${escapeHtml(activity.description)} · ${activity.durationMinutes} мин · ${activity.estimatedCost} ${trip.currency}</small></div></article>`).join('')}
     </section>`).join('');
+}
+
+function renderSurprise(plan) {
+  $('#surprise').innerHTML = `<div class="surprise-card"><div class="surprise-card-top"><div><div class="eyebrow">День ${plan.day} · ${escapeHtml(plan.mood)}</div><h2>${escapeHtml(plan.title)}</h2><p>${escapeHtml(plan.subtitle)}</p></div><strong>${Math.round(plan.totalCost)} EUR</strong></div><div class="surprise-stops">${plan.activities.map((item, index) => `<div class="surprise-stop"><span>${index + 1}</span><div><strong>${escapeHtml(item.name)}</strong><small>${item.durationMinutes} мин · ${item.estimatedCost} EUR</small></div></div>`).join('')}</div><p class="surprise-why">${escapeHtml(plan.why)}</p><p class="surprise-rain"><strong>План B:</strong> ${escapeHtml(plan.rainPlan)}</p><button class="button secondary" id="reroll-button" type="button">Другой сюрприз ↻</button></div>`;
+  $('#surprise').hidden = false;
+  $('#reroll-button').addEventListener('click', () => loadSurprise(true));
+}
+
+async function loadSurprise(next = false) {
+  if (!state.trip) return;
+  if (next) state.surpriseVariant += 1;
+  const button = $('#surprise-button'); button.disabled = true; button.textContent = 'Собираю…';
+  try { renderSurprise(await request(`/api/tripmate/trips/${encodeURIComponent(state.trip.id)}/surprise`, { method: 'POST', body: JSON.stringify({ variant: state.surpriseVariant }) })); }
+  catch (error) { showNotice('#chat-notice', `Не удалось собрать сюрприз: ${error.message}`); }
+  finally { button.disabled = false; button.textContent = 'Удиви меня ✨'; }
 }
 
 function addBubble(role, text) {
@@ -77,6 +92,8 @@ $('#confirm-button').addEventListener('click', async () => {
 });
 
 $('#cancel-button').addEventListener('click', () => renderConfirmation(null));
+
+$('#surprise-button').addEventListener('click', () => loadSurprise());
 
 document.querySelectorAll('[data-prompt]').forEach((button) => button.addEventListener('click', () => { $('#message').value = button.dataset.prompt; $('#message').focus(); }));
 

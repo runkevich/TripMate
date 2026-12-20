@@ -87,3 +87,18 @@ data class TripMateBudget(
     val currency: String,
 )
 
+data class TripMateSurprisePlan(
+    val requestId: String,
+    val title: String,
+    val subtitle: String,
+    val mood: String,
+    val day: Int,
+    val activities: List<TripMateActivity>,
+    val totalCost: Double,
+    val totalMinutes: Int,
+    val budgetShare: Double,
+    val why: String,
+    val rainPlan: String,
+    val generatedAt: String,
+)
+

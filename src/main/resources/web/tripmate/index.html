@@ -11,7 +11,7 @@
 <body>
   <main class="shell">
     <header class="hero">
-      <div class="eyebrow">AI Advent · День 32</div>
+      <div class="eyebrow">AI Advent · День 35</div>
       <h1>TripMate</h1>
       <p>Спланируйте поездку, задайте вопрос и получите маршрут с объяснением от AI-помощника.</p>
       <span class="status" id="health">Проверяем API…</span>
@@ -38,6 +38,11 @@
         <div class="card-heading"><div><div class="eyebrow">Ваш план</div><h2 id="trip-title">Поездка</h2></div><span class="status success">Создано</span></div>
         <div class="trip-meta" id="trip-meta"></div>
         <div id="itinerary"></div>
+        <div class="surprise-box">
+          <div><div class="eyebrow">Режим сюрприза</div><h2>Куда занесёт сегодня?</h2><p>TripMate соберёт маленькое приключение из вашего маршрута.</p></div>
+          <button class="button primary" id="surprise-button" type="button">Удиви меня ✨</button>
+        </div>
+        <div id="surprise" hidden></div>
       </div>
       <div class="card assistant-card">
         <div class="card-heading"><div><div class="eyebrow">AI-помощник</div><h2>Спросите о поездке</h2></div><span class="step">02</span></div>

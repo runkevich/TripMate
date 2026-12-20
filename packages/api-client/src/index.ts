@@ -5,6 +5,7 @@ import type {
   CreateTripRequest,
   HealthResponse,
   TripMateTrip,
+  TripMateSurprisePlan,
 } from '@tripmate/contracts';
 
 export type TripMateApi = ReturnType<typeof createTripMateApi>;
@@ -24,6 +25,7 @@ export function createTripMateApi(baseUrl = '') {
     health: () => request<HealthResponse>('/api/tripmate/health'),
     createTrip: (payload: CreateTripRequest) => request<TripMateTrip>('/api/tripmate/trips', { method: 'POST', body: JSON.stringify(payload) }),
     getTrip: (tripId: string) => request<TripMateTrip>(`/api/tripmate/trips/${encodeURIComponent(tripId)}`),
+    surprise: (tripId: string, payload: { variant?: number; day?: number; maxCost?: number } = {}) => request<TripMateSurprisePlan>(`/api/tripmate/trips/${encodeURIComponent(tripId)}/surprise`, { method: 'POST', body: JSON.stringify(payload) }),
     chat: (tripId: string, payload: ChatRequest) => request<ChatResponse>(`/api/tripmate/trips/${encodeURIComponent(tripId)}/chat`, { method: 'POST', body: JSON.stringify(payload) }),
     assistant: (tripId: string, payload: ChatRequest) => request<AssistantResponse>(`/api/tripmate/trips/${encodeURIComponent(tripId)}/assistant`, { method: 'POST', body: JSON.stringify(payload) }),
     confirm: (confirmationId: string) => request<AssistantResponse>('/api/tripmate/confirm', { method: 'POST', body: JSON.stringify({ confirmationId }) }),

@@ -51,6 +51,38 @@ class TripMateService(
         return TripMateBudget(activities, food, transport, activities + food + transport, trip.currency)
     }
 
+    fun surprise(tripId: String, variant: Int = 0, dayNumber: Int? = null, maxCost: Double? = null): TripMateSurprisePlan {
+        val trip = trips[tripId] ?: error("Поездка не найдена.")
+        val places = catalog.allPlaces(trip.destination)
+        require(places.isNotEmpty()) { "Для этого направления пока нет каталога сюрпризов." }
+        val options = listOf(
+            SurpriseOption("Утро без очередей", "Медленный старт с кофе, видом и красивой прогулкой", "slow", listOf("charles-bridge", "coffee-guide", "kampa")),
+            SurpriseOption("Город как кино", "Маршрут для кадров, которые захочется сохранить", "cinematic", listOf("old-town", "charles-bridge", "letna")),
+            SurpriseOption("Тихая Прага", "Меньше туристов, больше воздуха и неожиданных видов", "quiet", listOf("vysehrad", "kampa", "coffee-guide")),
+            SurpriseOption("Дождь — это план", "Культура, тёплая остановка и ужин без спешки", "cozy", listOf("national-gallery", "coffee-guide", "lokal")),
+        )
+        val option = options[Math.floorMod(variant, options.size)]
+        val selected = option.placeIds.mapNotNull { id -> places.firstOrNull { it.id == id } }
+            .filter { maxCost == null || it.estimatedCost <= maxCost }
+            .ifEmpty { option.placeIds.mapNotNull { id -> places.firstOrNull { it.id == id } }.take(2) }
+        val activities = selected.map { it.toActivity() }
+        val day = dayNumber?.coerceIn(1, 14) ?: ((variant % maxOf(trip.itinerary.size, 1)) + 1)
+        val totalCost = activities.sumOf { it.estimatedCost }
+        val totalMinutes = activities.sumOf { it.durationMinutes }
+        val budgetShare = if (trip.budget > 0) (totalCost / trip.budget * 100).coerceAtMost(100.0) else 0.0
+        val interest = trip.interests.firstOrNull()?.lowercase()
+        val why = if (interest != null) {
+            "Подобрано для интереса «$interest»: маршрут чередует впечатление, паузу и свободное время."
+        } else {
+            "Маршрут чередует одно яркое место, паузу и прогулку, чтобы день не превратился в гонку."
+        }
+        return TripMateSurprisePlan(
+            requestId = UUID.randomUUID().toString(), title = option.title, subtitle = option.subtitle, mood = option.mood,
+            day = day, activities = activities, totalCost = totalCost, totalMinutes = totalMinutes, budgetShare = budgetShare,
+            why = why, rainPlan = "Если начнётся дождь, оставьте ${activities.firstOrNull { it.category == "музей" }?.name ?: "первую остановку"}, а прогулку замените на кофейную паузу.", generatedAt = Instant.now().toString(),
+        )
+    }
+
     fun replaceItineraryDay(tripId: String, dayNumber: Int, title: String, placeIds: List<String>): TripMateTrip {
         val current = trips[tripId] ?: error("Поездка не найдена.")
         require(dayNumber in 1..14) { "Номер дня должен быть от 1 до 14." }
@@ -104,6 +136,8 @@ class TripMateService(
     }
 
     private fun TripMatePlace.toActivity() = TripMateActivity(id, name, category, description, durationMinutes, estimatedCost)
+
+    private data class SurpriseOption(val title: String, val subtitle: String, val mood: String, val placeIds: List<String>)
 
     private fun TripMateTrip.sortedItinerary() = copy(itinerary = itinerary.sortedBy { it.day })
 }
